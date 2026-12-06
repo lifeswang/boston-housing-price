@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Massachusetts Home Prices Explorer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+/*DATA*/
+</script>
+<style>
+:root{--bg:#fafaf8;--fg:#1d1d1b;--mut:#666;--card:#fff;--line:#ddd;--acc:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#aaa;--card:#202020;--line:#333;--acc:#6aa0ff}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 60px}
+h1{margin:0 0 4px}h2{margin:32px 0 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
+.mut{color:var(--mut);font-size:14px}
+canvas{max-height:380px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}
+input,select,button{font-size:16px;padding:6px 8px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+button{cursor:pointer}
+label{margin-right:12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:2px solid;border-radius:999px;padding:2px 6px 2px 10px;font-size:14px}
+.chip button{border:0;padding:0 4px;background:none;font-size:16px;line-height:1}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+</style></head><body><main>
+<h1>Massachusetts home prices explorer</h1>
+<p class="mut">Home values: Zillow ZHVI, all homes (single-family + condo), smoothed, seasonally adjusted, 2016&ndash;<span id="latest"></span>. Income: ACS 2024 5-year median household income (2020&ndash;2024 pooled, so used for today only).</p>
+
+<div class="card">
+  <div class="bar">
+    <label>Add a town/city: <select id="q"></select></label>
+    <label>Compare against: <select id="base"></select></label>
+    <button id="reset">Reset to Cambridge area</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <p class="mut" id="msg" style="margin:8px 0 0"></p>
+</div>
+
+<h2>Summary</h2><div class="card" id="summary"></div>
+
+<h2>Home values over time</h2>
+<div class="card"><label><input type="checkbox" id="idx"> Index to first month = 100 (shows growth rate)</label><canvas id="line"></canvas></div>
+
+<h2>Typical price today</h2>
+<div class="card"><canvas id="bar"></canvas></div>
+
+<h2>Price-to-income ratio</h2>
+<div class="card"><strong>What it measures.</strong> The typical home value divided by the median household income in the same town. A ratio of 8 means a typical home costs about 8 years of a typical household's full, pre-tax income. It measures <em>affordability</em>, not how expensive a town is: a town can have high prices and still be affordable if incomes are high too.<br><strong>How to read it.</strong> Lower is more affordable. Housing researchers such as Demographia call a ratio of 3 or less affordable and 5.1 or more severely unaffordable, so every place here is far past that line; what matters is how towns compare with each other. Ratios are rough: both inputs are estimates (income has a margin of error), and a median-income household is not necessarily the one shopping for a home.<div id="ptiFind" style="margin-top:10px"></div></div>
+<div class="card"><canvas id="pti"></canvas><div id="tbl"></div></div>
+
+<h2>Check your own income (private)</h2>
+<div class="card"><label>Household income $ <input id="me" type="number" placeholder="e.g. 120000" style="width:160px"></label>
+<label>Down payment % <input id="dp" type="number" value="20" style="width:70px"></label>
+<div id="mine" class="mut" style="margin-top:10px">Runs only in your browser. Nothing is saved or sent.</div></div>
+</main>
+<script>
+const DEFAULT=['Cambridge|Middlesex','Somerville|Middlesex','Arlington|Middlesex','Medford|Middlesex','Watertown|Middlesex','Belmont|Middlesex'];
+const keys=Object.keys(ZHVI_ALL);
+const label=k=>{const [n,c]=k.split('|');const dup=keys.filter(x=>x.split('|')[0]===n).length>1;return dup?n+' ('+c+')':n};
+const lastI=MONTHS.length-1;
+const fm=m=>{const [y,mo]=m.split('-');return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+mo-1]+' '+y};
+document.getElementById('latest').textContent=fm(MONTHS[lastI]);
+const $=n=>'$'+Math.round(n).toLocaleString();
+const palette=i=>`hsl(${(i*137.5+10)%360},62%,45%)`;
+let sel=[...DEFAULT];
+let base='Cambridge|Middlesex';
+const now=k=>ZHVI_ALL[k][lastI];
+const first=k=>{const a=ZHVI_ALL[k];const i=a.findIndex(v=>v!=null);return i<0?null:[i,a[i]]};
+const inc=k=>INCOME_ALL[k]||null;
+const ratio=k=>inc(k)?now(k)/inc(k)[0]:null;
+const MAXSEL=12;
+
+const byLabel={};keys.forEach(k=>byLabel[label(k).toLowerCase()]=k);
+
+const lineChart=new Chart('line',{type:'line',data:{labels:MONTHS,datasets:[]},options:{spanGaps:false,pointRadius:0,interaction:{mode:'index',intersect:false},scales:{x:{ticks:{maxTicksLimit:11}},y:{ticks:{callback:v=>document.getElementById('idx').checked?v:'$'+(v/1000)+'k'}}},plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+(document.getElementById('idx').checked?c.parsed.y.toFixed(0):$(c.parsed.y))}}}}});
+const barChart=new Chart('bar',{type:'bar',data:{labels:[],datasets:[{data:[],backgroundColor:[]}]},options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>$(c.parsed.y)}}},scales:{y:{ticks:{callback:v=>'$'+(v/1000)+'k'}}}}});
+const ptiChart=new Chart('pti',{type:'bar',data:{labels:[],datasets:[{data:[],backgroundColor:[]}]},options:{plugins:{legend:{display:false}},scales:{y:{title:{display:true,text:'years of household income'},beginAtZero:true}}}});
+
+function render(){
+  fillPicker();
+  try{history.replaceState(null,"","#"+encodeURIComponent(sel.join(",")+"~"+base))}catch(e){}
+  if(!sel.includes(base))base=sel[0]||'';
+  const col={};sel.forEach((k,i)=>col[k]=palette(i));
+  // chips + base select
+  document.getElementById('chips').innerHTML=sel.map(k=>`<span class="chip" style="border-color:${col[k]}">${label(k)}<button data-k="${k}" title="Remove">&times;</button></span>`).join('');
+  document.getElementById('base').innerHTML=sel.map(k=>`<option value="${k}" ${k===base?'selected':''}>${label(k)}</option>`).join('');
+  document.querySelectorAll('.chip button').forEach(b=>b.onclick=()=>{sel=sel.filter(x=>x!==b.dataset.k);render()});
+  if(!sel.length){document.getElementById('summary').textContent='Add at least one town above.';return}
+  // line
+  const idx=document.getElementById('idx').checked;
+  lineChart.data.datasets=sel.map(k=>{const f=first(k);return{label:label(k),borderColor:col[k],backgroundColor:col[k],borderWidth:k===base?4:2,data:ZHVI_ALL[k].map(v=>v==null?null:(idx?v/f[1]*100:v))}});
+  lineChart.update();
+  // bar
+  const sorted=[...sel].sort((a,b)=>now(b)-now(a));
+  barChart.data.labels=sorted.map(label);barChart.data.datasets[0].data=sorted.map(now);barChart.data.datasets[0].backgroundColor=sorted.map(k=>col[k]);barChart.update();
+  // pti
+  const wr=sel.filter(ratio).sort((a,b)=>ratio(a)-ratio(b));
+  ptiChart.data.labels=wr.map(label);ptiChart.data.datasets[0].data=wr.map(k=>+ratio(k).toFixed(2));ptiChart.data.datasets[0].backgroundColor=wr.map(k=>col[k]);ptiChart.update();
+  const noInc=sel.filter(k=>!inc(k));
+  document.getElementById('msg').textContent=noInc.length?'No Census income match for: '+noInc.map(label).join(', ')+' (left out of the price-to-income view).':'';
+  ptiFinding(wr);
+  document.getElementById('tbl').innerHTML='<table><tr><th>Town</th><th>Home value</th><th>Median income (Â±MOE)</th><th>Ratio</th></tr>'+wr.map(k=>`<tr><td>${label(k)}</td><td>${$(now(k))}</td><td>${$(inc(k)[0])} Â±${$(inc(k)[1])}</td><td>${ratio(k).toFixed(1)}</td></tr>`).join('')+'</table>';
+  // summary
+  const bn=label(base),bv=now(base);
+  let s='<p>Today\'s typical home value, highest to lowest: '+sorted.map(k=>label(k)+' '+$(now(k))).join(', ')+'.</p>';
+  const others=sel.filter(k=>k!==base).sort((a,b)=>now(a)-now(b));
+  if(others.length)s+='<ul>'+others.map(k=>`<li>${label(k)} is ${$(Math.abs(now(k)-bv))} (${Math.abs(Math.round((now(k)/bv-1)*100))}%) ${now(k)<bv?'cheaper':'more expensive'} than ${bn}.</li>`).join('')+'</ul>';
+  s+='<p>Growth since '+fm(MONTHS[Math.max(...sel.map(k=>first(k)[0]))])+': '+sel.map(k=>{const st=Math.max(...sel.map(x=>first(x)[0]));return label(k)+' +'+Math.round((now(k)/ZHVI_ALL[k][st]-1)*100)+'%'}).join(', ')+'.</p>';
+  if(others.length){const st=Math.max(...sel.map(k=>first(k)[0]));s+='<p>Gap vs. '+bn+', '+fm(MONTHS[st])+' &rarr; now (negative = cheaper): '+others.map(k=>{const then=(ZHVI_ALL[k][st]/ZHVI_ALL[base][st]-1)*100,nw=(now(k)/bv-1)*100;return `${label(k)} ${then.toFixed(0)}% &rarr; ${nw.toFixed(0)}%`}).join('; ')+'.</p>'}
+  if(wr.length)s+='<p>Price-to-income, most to least affordable: '+wr.map(k=>label(k)+' '+ratio(k).toFixed(1)).join(', ')+'.</p>';
+  s+='<p class="mut">Caveats: ZHVI is a typical value across all homes in the city, mixing condos and houses, so it differs from a specific listing. Income comes with a margin of error that is wide for smaller towns, so small ratio differences are not reliable.'+(sel.includes('Allston|Suffolk')?' Allston is a Boston neighborhood: its price is Zillow\'s neighborhood value and its income is for ZIP 02134, which has many students and is only an approximation.':'')+'</p>';
+  document.getElementById('summary').innerHTML=s;
+  mine();
+}
+function ptiFinding(wr){const el=document.getElementById("ptiFind");if(wr.length<1){el.innerHTML="";return}const r=0.065/12,f=r/(1-Math.pow(1+r,-360)),share=x=>ratio(x)*0.8*f*12*100;const lo=wr[0],hi=wr[wr.length-1];let h="<strong>Finding.</strong> ";if(wr.length>1)h+=`Among the places selected, ${label(lo)} is the most affordable (${ratio(lo).toFixed(1)} years of income) and ${label(hi)} the least (${ratio(hi).toFixed(1)}), a gap of ${(ratio(hi)-ratio(lo)).toFixed(1)} years. `;else h+=`${label(lo)} is at ${ratio(lo).toFixed(1)} years of income. `;h+=`To make it concrete: with 20% down and an assumed 6.5% 30-year mortgage, principal and interest alone would take about ${share(lo).toFixed(0)}% of a median household's gross income in ${label(lo)}`+(wr.length>1?` and about ${share(hi).toFixed(0)}% in ${label(hi)}`:"")+`, versus the common 30–35% guideline for total housing cost. The down payment alone is about ${(ratio(lo)*0.2).toFixed(1)}–${(ratio(hi)*0.2).toFixed(1)} years of income.`;el.innerHTML=h}
+function mine(){
+  const income=+document.getElementById('me').value,dp=(+document.getElementById('dp').value||0)/100,el=document.getElementById('mine');
+  if(!income){el.textContent='Runs only in your browser. Nothing is saved or sent.';return}
+  const r=0.065/12,n=360,ord=[...sel].sort((a,b)=>now(a)-now(b));
+  el.innerHTML='<table><tr><th>Town</th><th>You vs. town median</th><th>Home Ã· your income</th><th>Down payment</th><th>Est. P&amp;I / month*</th><th>% of your gross monthly</th></tr>'+ord.map(k=>{const loan=now(k)*(1-dp),pm=loan*r/(1-Math.pow(1+r,-n));return `<tr><td>${label(k)}</td><td>${inc(k)?(income/inc(k)[0]*100).toFixed(0)+'%':'n/a'}</td><td>${(now(k)/income).toFixed(1)}</td><td>${$(now(k)*dp)}</td><td>${$(pm)}</td><td>${(pm/(income/12)*100).toFixed(0)}%</td></tr>`}).join('')+'</table><p>*30-year fixed at an assumed 6.5%, principal and interest only; excludes taxes, insurance, condo fees and PMI. Rule of thumb: housing under ~30&ndash;35% of gross income.</p>';
+}
+function fillPicker(){const o=keys.filter(k=>!sel.includes(k)).sort((a,b)=>label(a).localeCompare(label(b)));document.getElementById("q").innerHTML=`<option value="">Select a place (${o.length} available)â¦</option>`+o.map(k=>`<option value="${k}">${label(k)}</option>`).join("")}
+document.getElementById("q").onchange=e=>{const k=e.target.value;if(!k)return;const msg=document.getElementById("msg");if(sel.length>=MAXSEL){msg.textContent="Up to "+MAXSEL+" places at once; remove one first.";e.target.value="";return}sel.push(k);render()};
+document.getElementById('base').onchange=e=>{base=e.target.value;render()};
+document.getElementById('reset').onclick=()=>{sel=[...DEFAULT];base='Cambridge|Middlesex';render()};
+document.getElementById('idx').onchange=render;
+document.getElementById('me').oninput=mine;document.getElementById('dp').oninput=mine;
+try{const h=decodeURIComponent(location.hash.slice(1));if(h){const p=h.split("~");const s2=p[0].split(",").filter(k=>ZHVI_ALL[k]);if(s2.length){sel=s2;if(p[1]&&ZHVI_ALL[p[1]])base=p[1]}}}catch(e){}
+render();
+</script></body></html>
